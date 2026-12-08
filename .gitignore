@@ -1,0 +1,62 @@
+
+# Company data and government archives
+data/
+input/
+output/
+exports/
+reports/
+
+# Databases
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-wal
+*.db-shm
+
+# Company spreadsheets and documents
+*.csv
+*.xlsx
+*.xls
+*.xlsm
+*.pdf
+*.docx
+
+# API credentials and private configuration
+.env
+.env.*
+*.env
+*secret*
+*credential*
+*.key
+*.pem
+company.json
+
+# Python environment and caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.cache/
+
+# Backups and previous patches
+backups/
+*.bak
+*.backup
+*.zip
+*.rar
+*.7z
+
+# Logs and diagnostics
+*.log
+*Diagnostic.txt
+
+# Local editor settings
+.vscode/
+.idea/
+
+# Operating system files
+Thumbs.db
+.DS_Store
+desktop.ini

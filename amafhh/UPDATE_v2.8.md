@@ -1,0 +1,6 @@
+# AMAFHH v2.8 — Loss analytics and API diagnostics
+Apply over v2.7 with the dashboard closed. Extract into C:\bid-dashboard and restart amafhh\start_dashboard.bat. No rebuild needed. Four runtime files and updated API tests included.
+- Lost vs Winner: all four price groups, separate debrief count, collapsed grouped matching evidence with full CSV download. Submitted values are not realized lost revenue. Aggregate award amount omitted because comparable scope and deduplication are not established.
+- Research: FY2025 onward (October 1, 2024), 25 rows per page, at most five external requests per button click including at most one retry for HTTP 502/503/504 after five seconds. No retry on 429 or other errors. Valid responses cached; failures never cached as empty results. Existing cache retained; changed search parameters use new cache keys. No SAM API calls or automatic requests on page load.
+- Award status, inferred loss policy, 90-day pending logic and winning attribution are unchanged.
+Validation: six mocked API tests passed; Python compilation passed. No live network call, browser test or full local archive validation. Existing SQLite connection lifetime warnings under Python 3.13 remain; this patch does not redesign storage. A real 503 may persist.

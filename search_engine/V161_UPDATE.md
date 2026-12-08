@@ -1,0 +1,1 @@
+V1.6.1: fixes missing USAspending page widget state after navigation and clamps out-of-range page numbers. Requires v1.6 installed. Stop app, extract into dashboard root, overwrite app.py, restart. No API or database changes. Syntax and six isolated state tests passed; full Streamlit browser test not run.

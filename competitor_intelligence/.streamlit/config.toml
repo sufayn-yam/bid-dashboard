@@ -1,0 +1,11 @@
+[theme]
+base="light"
+primaryColor="#2163a6"
+backgroundColor="#f3f6fa"
+secondaryBackgroundColor="#ffffff"
+textColor="#213b52"
+[server]
+address="127.0.0.1"
+port=8504
+[browser]
+gatherUsageStats=false

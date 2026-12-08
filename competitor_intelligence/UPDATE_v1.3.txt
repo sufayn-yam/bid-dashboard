@@ -1,0 +1,4 @@
+CMI v1.3 — Unified Competitor 360
+Requires installed CMI v1.2. Close CMI, back up competitor_intelligence/app.py, extract ZIP into C:\bid-dashboard, replace app.py and restart with competitor_intelligence\start_dashboard.bat.
+Select scope, click Refresh Competitor Data once per session/scope, open Competitor 360 and search/select any competitor. Existing profile remains unchanged. Individual lost bids, comparison charts and company-specific CSV downloads appear below it. Top 15 bid details page removed; executive and pricing top-15 visuals retained. No API calls or archive rebuild.
+Syntax and structural checks passed. Live Streamlit/Windows rendering not tested. No financial data quality changes.
