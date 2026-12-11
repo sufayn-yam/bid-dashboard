@@ -1,0 +1,50 @@
+===========================================================================
+DATABASE SCHEMA REPORT
+===========================================================================
+Database: data/bid_search/usa_api_state.sqlite3
+Generated: 2026-12-11 07:24:47.187346
+Size: 1.87 MB
+SQLite version: 3.50.4
+Schema user version: 0
+
+===========================================================================
+Type: table
+Name: cache
+Associated table: cache
+
+SQL DEFINITION:
+CREATE TABLE cache(key TEXT PRIMARY KEY,stamp REAL,body TEXT)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'key', 'TEXT', 0, None, 1)
+(1, 'stamp', 'REAL', 0, None, 0)
+(2, 'body', 'TEXT', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'sqlite_autoindex_cache_1', 1, 'pk', 0)
+    (0, 0, 'key')
+
+ROW COUNT: 44
+
+===========================================================================
+Type: table
+Name: usage
+Associated table: usage
+
+SQL DEFINITION:
+CREATE TABLE usage(day TEXT,stamp REAL,outcome TEXT)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'day', 'TEXT', 0, None, 0)
+(1, 'stamp', 'REAL', 0, None, 0)
+(2, 'outcome', 'TEXT', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+
+ROW COUNT: 47

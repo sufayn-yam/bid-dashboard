@@ -1,0 +1,30 @@
+===========================================================================
+DATABASE SCHEMA REPORT
+===========================================================================
+Database: data/bid_search/offer_evidence.sqlite3
+Generated: 2026-12-11 07:24:47.193223
+Size: 0.01 MB
+SQLite version: 3.50.4
+Schema user version: 0
+
+===========================================================================
+Type: table
+Name: evidence
+Associated table: evidence
+
+SQL DEFINITION:
+CREATE TABLE evidence(uid TEXT PRIMARY KEY,n INTEGER,checked REAL)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'uid', 'TEXT', 0, None, 1)
+(1, 'n', 'INTEGER', 0, None, 0)
+(2, 'checked', 'REAL', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'sqlite_autoindex_evidence_1', 1, 'pk', 0)
+    (0, 0, 'uid')
+
+ROW COUNT: 6

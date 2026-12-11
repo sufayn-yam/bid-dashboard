@@ -1,0 +1,55 @@
+===========================================================================
+DATABASE SCHEMA REPORT
+===========================================================================
+Database: data/bid_search/usa_research.sqlite3
+Generated: 2026-12-11 07:24:47.199130
+Size: 2.79 MB
+SQLite version: 3.50.4
+Schema user version: 0
+
+===========================================================================
+Type: table
+Name: awards
+Associated table: awards
+
+SQL DEFINITION:
+CREATE TABLE awards (job TEXT, uid TEXT, page INTEGER, body TEXT, PRIMARY KEY(job,uid))
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'job', 'TEXT', 0, None, 1)
+(1, 'uid', 'TEXT', 0, None, 2)
+(2, 'page', 'INTEGER', 0, None, 0)
+(3, 'body', 'TEXT', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'sqlite_autoindex_awards_1', 1, 'pk', 0)
+    (0, 0, 'job')
+    (1, 1, 'uid')
+
+ROW COUNT: 2,461
+
+===========================================================================
+Type: table
+Name: jobs
+Associated table: jobs
+
+SQL DEFINITION:
+CREATE TABLE jobs (id TEXT PRIMARY KEY, total INTEGER, next_page INTEGER NOT NULL DEFAULT 1, stopped TEXT)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'id', 'TEXT', 0, None, 1)
+(1, 'total', 'INTEGER', 0, None, 0)
+(2, 'next_page', 'INTEGER', 1, '1', 0)
+(3, 'stopped', 'TEXT', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'sqlite_autoindex_jobs_1', 1, 'pk', 0)
+    (0, 0, 'id')
+
+ROW COUNT: 10

@@ -1,0 +1,51 @@
+===========================================================================
+DATABASE SCHEMA REPORT
+===========================================================================
+Database: data/award_recovery/recovery.sqlite3
+Generated: 2026-12-11 07:24:47.240715
+Size: 0.27 MB
+SQLite version: 3.50.4
+Schema user version: 0
+
+===========================================================================
+Type: table
+Name: live_cache
+Associated table: live_cache
+
+SQL DEFINITION:
+CREATE TABLE live_cache(signature TEXT PRIMARY KEY, stamp REAL, body TEXT)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'signature', 'TEXT', 0, None, 1)
+(1, 'stamp', 'REAL', 0, None, 0)
+(2, 'body', 'TEXT', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'sqlite_autoindex_live_cache_1', 1, 'pk', 0)
+    (0, 0, 'signature')
+
+ROW COUNT: 0
+
+===========================================================================
+Type: table
+Name: results
+Associated table: results
+
+SQL DEFINITION:
+CREATE TABLE results(signature TEXT PRIMARY KEY, body TEXT)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'signature', 'TEXT', 0, None, 1)
+(1, 'body', 'TEXT', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'sqlite_autoindex_results_1', 1, 'pk', 0)
+    (0, 0, 'signature')
+
+ROW COUNT: 440

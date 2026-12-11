@@ -1,0 +1,238 @@
+===========================================================================
+DATABASE SCHEMA REPORT
+===========================================================================
+Database: data/bid_search/search.sqlite3
+Generated: 2026-12-11 07:24:46.185454
+Size: 7,104.69 MB
+SQLite version: 3.50.4
+Schema user version: 0
+
+===========================================================================
+Type: index
+Name: date_idx
+Associated table: records
+
+SQL DEFINITION:
+CREATE INDEX date_idx ON records(kind,event_date)
+
+===========================================================================
+Type: index
+Name: piid_idx
+Associated table: records
+
+SQL DEFINITION:
+CREATE INDEX piid_idx ON records(piid_key)
+
+===========================================================================
+Type: index
+Name: sol_idx
+Associated table: records
+
+SQL DEFINITION:
+CREATE INDEX sol_idx ON records(sol_key)
+
+===========================================================================
+Type: table
+Name: coverage
+Associated table: coverage
+
+SQL DEFINITION:
+CREATE TABLE coverage(kind TEXT,source TEXT,rows_read INTEGER,rows_indexable INTEGER,min_date TEXT,max_date TEXT)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'kind', 'TEXT', 0, None, 0)
+(1, 'source', 'TEXT', 0, None, 0)
+(2, 'rows_read', 'INTEGER', 0, None, 0)
+(3, 'rows_indexable', 'INTEGER', 0, None, 0)
+(4, 'min_date', 'TEXT', 0, None, 0)
+(5, 'max_date', 'TEXT', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+
+ROW COUNT: 14
+
+===========================================================================
+Type: table
+Name: meta
+Associated table: meta
+
+SQL DEFINITION:
+CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'key', 'TEXT', 0, None, 1)
+(1, 'value', 'TEXT', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'sqlite_autoindex_meta_1', 1, 'pk', 0)
+    (0, 0, 'key')
+
+ROW COUNT: 1
+
+===========================================================================
+Type: table
+Name: records
+Associated table: records
+
+SQL DEFINITION:
+CREATE TABLE records(id INTEGER PRIMARY KEY,kind TEXT,uid TEXT,sol TEXT,piid TEXT,title TEXT,description TEXT,agency TEXT,recipient TEXT,event_date TEXT,amount REAL,offers REAL,source TEXT,link TEXT,agent TEXT,status TEXT,cost REAL,bid_id TEXT,sol_key TEXT,piid_key TEXT, UNIQUE(kind,uid))
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'id', 'INTEGER', 0, None, 1)
+(1, 'kind', 'TEXT', 0, None, 0)
+(2, 'uid', 'TEXT', 0, None, 0)
+(3, 'sol', 'TEXT', 0, None, 0)
+(4, 'piid', 'TEXT', 0, None, 0)
+(5, 'title', 'TEXT', 0, None, 0)
+(6, 'description', 'TEXT', 0, None, 0)
+(7, 'agency', 'TEXT', 0, None, 0)
+(8, 'recipient', 'TEXT', 0, None, 0)
+(9, 'event_date', 'TEXT', 0, None, 0)
+(10, 'amount', 'REAL', 0, None, 0)
+(11, 'offers', 'REAL', 0, None, 0)
+(12, 'source', 'TEXT', 0, None, 0)
+(13, 'link', 'TEXT', 0, None, 0)
+(14, 'agent', 'TEXT', 0, None, 0)
+(15, 'status', 'TEXT', 0, None, 0)
+(16, 'cost', 'REAL', 0, None, 0)
+(17, 'bid_id', 'TEXT', 0, None, 0)
+(18, 'sol_key', 'TEXT', 0, None, 0)
+(19, 'piid_key', 'TEXT', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'date_idx', 0, 'c', 0)
+    (0, 1, 'kind')
+    (1, 9, 'event_date')
+(1, 'piid_idx', 0, 'c', 0)
+    (0, 19, 'piid_key')
+(2, 'sol_idx', 0, 'c', 0)
+    (0, 18, 'sol_key')
+(3, 'sqlite_autoindex_records_1', 1, 'u', 0)
+    (0, 1, 'kind')
+    (1, 2, 'uid')
+
+ROW COUNT: 5,485,042
+
+===========================================================================
+Type: table
+Name: search_text
+Associated table: search_text
+
+SQL DEFINITION:
+CREATE VIRTUAL TABLE search_text USING fts5(title,description,recipient,agency,identifiers, tokenize='unicode61')
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'title', '', 0, None, 0)
+(1, 'description', '', 0, None, 0)
+(2, 'recipient', '', 0, None, 0)
+(3, 'agency', '', 0, None, 0)
+(4, 'identifiers', '', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+
+===========================================================================
+Type: table
+Name: search_text_config
+Associated table: search_text_config
+
+SQL DEFINITION:
+CREATE TABLE 'search_text_config'(k PRIMARY KEY, v) WITHOUT ROWID
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'k', '', 1, None, 1)
+(1, 'v', '', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'sqlite_autoindex_search_text_config_1', 1, 'pk', 0)
+    (0, 0, 'k')
+
+===========================================================================
+Type: table
+Name: search_text_content
+Associated table: search_text_content
+
+SQL DEFINITION:
+CREATE TABLE 'search_text_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3, c4)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'id', 'INTEGER', 0, None, 1)
+(1, 'c0', '', 0, None, 0)
+(2, 'c1', '', 0, None, 0)
+(3, 'c2', '', 0, None, 0)
+(4, 'c3', '', 0, None, 0)
+(5, 'c4', '', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+
+===========================================================================
+Type: table
+Name: search_text_data
+Associated table: search_text_data
+
+SQL DEFINITION:
+CREATE TABLE 'search_text_data'(id INTEGER PRIMARY KEY, block BLOB)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'id', 'INTEGER', 0, None, 1)
+(1, 'block', 'BLOB', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+
+===========================================================================
+Type: table
+Name: search_text_docsize
+Associated table: search_text_docsize
+
+SQL DEFINITION:
+CREATE TABLE 'search_text_docsize'(id INTEGER PRIMARY KEY, sz BLOB)
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'id', 'INTEGER', 0, None, 1)
+(1, 'sz', 'BLOB', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+
+===========================================================================
+Type: table
+Name: search_text_idx
+Associated table: search_text_idx
+
+SQL DEFINITION:
+CREATE TABLE 'search_text_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID
+
+COLUMNS:
+CID | Name | Type | Not Null | Default | Primary Key
+(0, 'segid', '', 1, None, 1)
+(1, 'term', '', 1, None, 2)
+(2, 'pgno', '', 0, None, 0)
+
+FOREIGN KEYS:
+
+INDEXES:
+(0, 'sqlite_autoindex_search_text_idx_1', 1, 'pk', 0)
+    (0, 0, 'segid')
+    (1, 1, 'term')
