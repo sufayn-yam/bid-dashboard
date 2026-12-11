@@ -45,7 +45,6 @@ st.session_state["bids"] = ui.filters(bids)
 
 nav = st.navigation([
     st.Page("views/0_Overview.py", title="Overview", icon=":material/dashboard:", default=True),
-    st.Page("views/9_Award_Presentation.py", title="Award Presentation", icon=":material/slideshow:"),
     st.Page("views/10_Bidder_Scorecards.py", title="Bidder scorecards", icon=":material/badge:"),
     st.Page("views/7_Data_Quality.py", title="Submitted Bid Quality", icon=":material/fact_check:"),
     st.Page("views/1_Bid_List.py", title="Our bids", icon=":material/table_view:"),
@@ -54,6 +53,5 @@ nav = st.navigation([
     st.Page("views/3_Competitors.py", title="Competitors", icon=":material/groups:"),
     st.Page("views/6_Award_Research.py", title="Award Intelligence", icon=":material/manage_search:"),
     st.Page("views/4_Opportunities.py", title="Buckets & advice", icon=":material/lightbulb:"),
-    st.Page("views/8_Award_Presentation.py", title="Award Presentation (old)", icon=":material/monitoring:", url_path="award_presentation_old"),
 ])
 nav.run()

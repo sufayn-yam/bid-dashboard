@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # SAM.gov Bid Analysis dashboard
 
 Shows **only our own SAM.gov bids**, matched to their SAM.gov notices, with the result of each bid,
@@ -125,3 +126,6 @@ To refresh them with a newer bids sheet or newer SAM.gov downloads:
   mean the award covers more than we priced.
 - Many small federal buys never get an award notice on SAM.gov, which is why so many bids show
   "Not awarded yet".
+=======
+# bid-dashboard
+>>>>>>> 63b7ad87e8601f36e2ae36175a2a743748970908

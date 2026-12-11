@@ -5,25 +5,26 @@ import streamlit as st
 from core.submitted_quality import read_source, sam_keys, audit, grouped_report, display_names
 from core.submitted_quality_excel import export_excel, agent_excel_zip
 ROOT=Path(__file__).resolve().parents[1]
-source=ROOT/'data/input/Submitted_Bids.csv'
+workbook=ROOT/'data/input/Submitted_Bids.xlsx'
+legacy_csv=ROOT/'data/input/Submitted_Bids.csv'
+source=workbook if workbook.is_file() else legacy_csv
 notices=ROOT/'data/sam_records.csv'
 st.title('Submitted Bid Quality')
-st.caption('Audit v1.5.1')
+st.caption('Audit v1.5.2')
 st.caption('Original SAM.gov submitted records • Agent and Team Lead accountability • read-only')
 if not source.exists():
-    st.error(f'Original CSV not found: {source}'); st.stop()
-if source.with_suffix('.xlsx').exists():
-    st.warning('The main rebuild prefers Excel if present. This audit reads CSV; synchronize both sources when correcting records.')
+    st.error(f'Original submitted bids file not found. Checked: {workbook} and {legacy_csv}'); st.stop()
+st.caption(f'Audit source: {source.name}')
 if not notices.exists(): st.warning('Local SAM notices missing: explicit SAM.gov portal labels only.')
 @st.cache_data(show_spinner=False)
-def load_v14(src,stamp,npath,nstamp):
+def load_v152(src,stamp,npath,nstamp):
     return audit(read_source(src),sam_keys(npath))
-if st.button('Refresh audit'): load_v14.clear()
+if st.button('Refresh audit'): load_v152.clear()
 try:
-    bids,flags=load_v14(str(source),source.stat().st_mtime_ns,str(notices),notices.stat().st_mtime_ns if notices.exists() else 0)
+    bids,flags=load_v152(str(source),source.stat().st_mtime_ns,str(notices),notices.stat().st_mtime_ns if notices.exists() else 0)
 except Exception as e:
     st.error(f'Cannot audit source: {e}'); st.stop()
-st.caption('Source modified: '+datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')+' | Source row includes header; CSV line is physical starting line.')
+st.caption('Source modified: '+datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')+ (' | Source row is the original Excel row (header is row 1); CSV line repeats that row for report compatibility.' if source.suffix.lower()=='.xlsx' else ' | Source row includes header; CSV line is physical starting line.'))
 # Eligibility uses the full SAM.gov scope, before either UI filter.
 agent_counts=display_names(bids['Agent'], 'Agent').value_counts()
 eligible=agent_counts[agent_counts.ge(20)].index.difference(['Missing agent'])

@@ -116,20 +116,34 @@ def coverage(db=DB):
     c=connect(db)
     try:return [dict(x) for x in c.execute('SELECT * FROM coverage')],json.loads(c.execute("SELECT value FROM meta WHERE key='manifest'").fetchone()[0])
     finally:c.close()
+def _is_bidfile(k):
+    p=Path(k.replace('\\','/')); return p.parent.name=='data' and p.name in ('sam_bids.csv','bid_results.csv')
+
 def build(root=ROOT,db=DB,full=False):
-    # Existing v0.2 database remains compatible. Only append new, unchanged-source
-    # sets incrementally. Changed/deleted files require full provenance reconciliation.
+    """Loads only what is new. Every run:
+      - new SAM / USAspending CSV files are appended (already-loaded files are skipped);
+      - our bids (sam_bids.csv) and their statuses (bid_results.csv) are refreshed in place: they change every
+        time update_data.bat runs, and re-loading them takes seconds, so this never forces a full rebuild;
+      - only a SAM / USAspending file that was CHANGED or REMOVED after loading forces a full rebuild
+        (its old rows cannot be told apart from rows of other files any other way).
+    python -m bid_search.index --full   always rebuilds everything."""
     if full or not db.exists(): return _full_build(root,db)
     try: _,old=coverage(db)
     except (sqlite3.Error,TypeError,ValueError): return _full_build(root,db)
     before=fingerprint(root)
     if old==before:
-        print('No source changes; existing search index retained.',flush=True); return
-    if any(before.get(k)!=v for k,v in old.items()) or 'data/bid_results.csv' in (before.keys()-old.keys()):
-        print('Changed or removed inputs; full rebuild required to reconcile records.',flush=True)
+        print('Search index: no new files; nothing to load.',flush=True); return
+    src_old={k:v for k,v in old.items() if not _is_bidfile(k)}
+    changed=[k for k,v in src_old.items() if before.get(k)!=v]
+    if changed:
+        print(f'Search index: {len(changed)} already-loaded file(s) changed or removed ({", ".join(changed[:3])}'
+              f'{" ..." if len(changed)>3 else ""}); full rebuild needed.',flush=True)
         return _full_build(root,db)
-    added=[(k,p) for k,p in sources(root) if str(p.relative_to(root)) not in old]
-    if not added:return _full_build(root,db)
+    added=[(k,p) for k,p in sources(root) if k!='Our bid' and str(p.relative_to(root)) not in old]
+    bids_changed=any(before.get(k)!=old.get(k) for k in set(before)|set(old) if _is_bidfile(k))
+    ours=[(k,p) for k,p in sources(root) if k=='Our bid']
+    print(f'Search index: {len(src_old)} file(s) already loaded and skipped, {len(added)} new file(s) to load'
+          f'{", our bids/statuses refreshed" if bids_changed and ours else ""}.',flush=True)
     lock=db.with_suffix('.lock'); fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY);os.close(fd)
     try:
         c=sqlite3.connect(db,timeout=30)
@@ -143,8 +157,15 @@ def build(root=ROOT,db=DB,full=False):
             c.execute('CREATE TEMP TABLE touched(kind TEXT,uid TEXT,PRIMARY KEY(kind,uid)) WITHOUT ROWID')
             def flush(batch):
                 c.executemany(sql,batch);c.executemany('INSERT OR IGNORE INTO touched VALUES (?,?)',[(x[0],x[1]) for x in batch])
-            for kind,p in added:
-                batch=[];n=valid=0;lo=hi='';source=str(p.relative_to(root));print('Incremental import',source,flush=True)
+            todo=list(added)
+            if bids_changed and ours:
+                c.execute("DELETE FROM search_text WHERE rowid IN (SELECT id FROM records WHERE kind='Our bid')")
+                c.execute("DELETE FROM records WHERE kind='Our bid'")
+                c.execute("DELETE FROM coverage WHERE kind='Our bid'")
+                todo+=ours
+            for kind,p in todo:
+                batch=[];n=valid=0;lo=hi='';source=str(p.relative_to(root))
+                print(('Refreshing ' if kind=='Our bid' else 'Loading new file ')+source,flush=True)
                 for n,r in enumerate(read_rows(p),1):
                     d=record(kind,r,source,n,statuses)
                     if d is None:continue
@@ -154,6 +175,7 @@ def build(root=ROOT,db=DB,full=False):
                 if batch:flush(batch)
                 if n and not valid:raise ValueError(f'No indexable rows: {source}; check schema.')
                 c.execute('INSERT INTO coverage VALUES (?,?,?,?,?,?)',(kind,source,n,valid,lo,hi))
+                print(f'  {valid:,} rows' + (f', dates {lo} to {hi}' if lo else ''),flush=True)
             join=' FROM touched t JOIN records r ON t.kind=r.kind AND t.uid=r.uid'
             c.execute('DELETE FROM search_text WHERE rowid IN (SELECT r.id'+join+')')
             reader=c.execute('SELECT r.id,r.title,r.description,r.recipient,r.agency'+join);batch=[]
@@ -162,10 +184,18 @@ def build(root=ROOT,db=DB,full=False):
                 if len(batch)>=2000:c.executemany('INSERT INTO search_text(rowid,title,description,recipient,agency,identifiers) VALUES (?,?,?,?,?,?)',batch);batch=[]
             if batch:c.executemany('INSERT INTO search_text(rowid,title,description,recipient,agency,identifiers) VALUES (?,?,?,?,?,?)',batch)
             if before!=fingerprint(root):raise RuntimeError('Inputs changed during indexing. Re-run after updates finish.')
-            c.execute("UPDATE meta SET value=? WHERE key='manifest'",(json.dumps(before),));c.commit();print('Incremental update complete.',flush=True)
+            c.execute("UPDATE meta SET value=? WHERE key='manifest'",(json.dumps(before),));c.commit();print('Search index updated.',flush=True)
         except BaseException:c.rollback();raise
         finally:c.close()
     finally:lock.unlink(missing_ok=True)
+
+def source_version(db=DB):
+    """Fingerprint of the SAM / USAspending files in the index only (not our bids). It changes only when
+    award / notice files are added, so find_awards searches old bids again only when there is new award data."""
+    try:_,m=coverage(db)
+    except Exception:return ''
+    import hashlib
+    return hashlib.sha1(json.dumps(sorted((k,v) for k,v in m.items() if not _is_bidfile(k))).encode()).hexdigest()[:16]
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--full',action='store_true');args=parser.parse_args();build(full=args.full)

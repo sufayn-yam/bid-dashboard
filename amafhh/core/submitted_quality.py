@@ -27,31 +27,87 @@ def amount(v):
         return n if n.is_finite() else None
     except InvalidOperation: return None
 
+def source_path(path):
+    """Resolve the source within the supplied company folder; prefer Excel."""
+    p = Path(path)
+    if p.is_dir():
+        p = p / 'Submitted_Bids.xlsx'
+    if p.suffix.lower() in ('.csv', '.xlsx'):
+        for candidate in (p.with_suffix('.xlsx'), p.with_suffix('.csv')):
+            if candidate.is_file():
+                return candidate
+    return p
+
+
+def _header(value):
+    return ' '.join(str(value).replace('\ufeff', '').split()) if value is not None else ''
+
+
+def _valid_headers(header):
+    named = [v for v in header if v]
+    return len(set(named)) == len(named) and set(FIELDS).issubset(named) and 'Source row' not in named
+
+
 def read_source(path):
+    path = source_path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f'Original submitted source not found: {path}')
+    if path.suffix.lower() == '.csv':
+        for enc in ('utf-8-sig', 'cp1252'):
+            try:
+                with path.open(encoding=enc, newline='') as f:
+                    reader = csv.reader(f)
+                    header = [_header(v) for v in next(reader, [])]
+                    if not _valid_headers(header):
+                        raise ValueError('Unexpected or duplicate CSV headers. Required: '+', '.join(FIELDS))
+                    rows = []
+                    for i, values in enumerate(reader, 2):
+                        if not values or not any(str(v).strip() for v in values):
+                            continue
+                        if len(values) != len(header):
+                            raise ValueError(f'CSV record {i} has {len(values)} fields; expected {len(header)}')
+                        row = {k:v for k,v in zip(header, values) if k}
+                        rows.append(dict(row, **{'Source row':i}))
+                    return pd.DataFrame(rows, columns=[v for v in header if v]+['Source row'])
+            except UnicodeDecodeError:
+                if enc == 'cp1252':
+                    raise
     from openpyxl import load_workbook
     from datetime import datetime, date
     wb = load_workbook(path, read_only=True, data_only=True)
     try:
-        if 'Submitted Bids' not in wb.sheetnames:
-            raise ValueError('Missing worksheet: Submitted Bids')
-        ws = wb['Submitted Bids']
-        iterator = ws.iter_rows(values_only=True)
-        header = [str(v).strip() if v is not None else '' for v in next(iterator)]
-        named = [v for v in header if v]
-        if len(set(named)) != len(named) or not set(FIELDS).issubset(named):
-            raise ValueError('Unexpected or duplicate workbook headers. Required: '+', '.join(FIELDS))
-        rows=[]
-        def text(v):
+        candidates = []
+        for ws in wb.worksheets:
+            header = [_header(v) for v in next(ws.iter_rows(values_only=True), ())]
+            if _valid_headers(header):
+                candidates.append((ws, header))
+        preferred = [x for x in candidates if x[0].title.strip().casefold() == 'submitted bids']
+        if preferred:
+            ws, header = preferred[0]
+        elif len(candidates) == 1:
+            ws, header = candidates[0]
+        elif len(candidates) > 1:
+            raise ValueError('Multiple worksheets have the required headers; name the intended worksheet Submitted Bids.')
+        else:
+            raise ValueError('No worksheet has unique required headers: '+', '.join(FIELDS))
+        rows = []
+        def text(cell, field):
+            v = cell.value
             if v is None: return ''
-            if isinstance(v,(datetime,date)): return v.isoformat()[:10]
+            if isinstance(v, (datetime, date)): return v.isoformat()[:10]
+            if field in ('Bid ID', 'Solicitation Number') and isinstance(v, (int, float)) and not isinstance(v, bool):
+                fmt = getattr(cell, 'number_format', '') or ''
+                if float(v).is_integer() and re.fullmatch(r'0+', fmt):
+                    return str(int(v)).zfill(len(fmt))
             return str(v)
-        for i,values in enumerate(iterator,2):
-            row={k:text(v) for k,v in zip(header,values) if k}
+        for i, cells in enumerate(ws.iter_rows(min_row=2), 2):
+            row = {k:text(cell, k) for k,cell in zip(header,cells) if k}
             if not any(not missing(row.get(k,'')) for k in FIELDS): continue
             rows.append(dict(row, **{'Source row':i}))
-        return pd.DataFrame(rows, columns=named+['Source row'])
+        return pd.DataFrame(rows, columns=[v for v in header if v]+['Source row'])
     finally:
         wb.close()
+
 
 def sam_keys(path):
     if not Path(path).exists(): return set()
@@ -78,7 +134,7 @@ def audit(raw, official_keys):
                 sug=''
                 if f in MONEY and sum(v is not None for v in vals.values())==2:
                     c,s,p=[vals[x] for x in MONEY]; n={'Cost':lambda:s-p,'Gross Sales':lambda:c+p,'Gross Profit':lambda:s-c}[f](); sug=str(n) if f=='Gross Profit' or n>=0 else ''
-                add(r,f,'Missing value','Blank or placeholder in original Submitted Bids worksheet.',suggestion=sug,priority='Action')
+                add(r,f,'Missing value','Blank or placeholder in original submitted source.',suggestion=sug,priority='Action')
             elif f in MONEY and vals[f] is None: add(r,f,'Invalid amount','Not a readable monetary amount.')
         if not explicit.loc[r.name]: add(r,'PORTAL','Portal mismatch','Solicitation exists in local SAM.gov notices; verify portal.',suggestion='SAM.GOV')
         if not missing(r.DATE) and pd.isna(pd.to_datetime(r.DATE,errors='coerce')): add(r,'DATE','Invalid date','Date cannot be parsed.')

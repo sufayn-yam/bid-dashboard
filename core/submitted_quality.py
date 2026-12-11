@@ -1,4 +1,4 @@
-"""Read-only source CSV audit. Record numbers count the header as row 1."""
+"""Read-only source Excel/CSV audit. Record numbers count the header as row 1."""
 import csv
 import re
 from pathlib import Path
@@ -27,11 +27,63 @@ def amount(v):
         return n if n.is_finite() else None
     except InvalidOperation: return None
 
+def source_path(path):
+    """Prefer the workbook when the caller supplies the old CSV path."""
+    path = Path(path)
+    if path.suffix.lower() == '.csv':
+        workbook = path.with_suffix('.xlsx')
+        if workbook.is_file():
+            return workbook
+    return path
+
+def _header(value):
+    return ' '.join(str(value or '').replace('\\ufeff', '').split())
+
+def _validate_header(header):
+    named = [h for h in header if h]
+    if len(set(named)) != len(named) or not set(FIELDS).issubset(named):
+        raise ValueError('Unexpected or duplicate submitted source headers. Required: '
+                         + ', '.join(FIELDS) + '. Found: ' + repr(header))
+    if {'Source row', 'CSV line'}.intersection(named):
+        raise ValueError('Source contains reserved audit column names.')
+
+def _read_excel(path):
+    from openpyxl import load_workbook
+    wb = load_workbook(path, read_only=True, data_only=True)
+    try:
+        matches = []
+        for ws in wb.worksheets:
+            header = [_header(v) for v in next(ws.values, ())]
+            if set(FIELDS).issubset(header):
+                matches.append((ws, header))
+        if len(matches) != 1:
+            raise ValueError(f'Expected exactly one worksheet with required headers; found {len(matches)}.')
+        ws, header = matches[0]
+        _validate_header(header)
+        rows = []
+        for i, values in enumerate(ws.values, 1):
+            if i == 1:
+                continue
+            if not any(v is not None and str(v).strip() for v in values):
+                continue
+            row = {h: '' if v is None else str(v) for h, v in zip(header, values) if h}
+            row.update({'Source row': i, 'CSV line': i})
+            rows.append(row)
+        return pd.DataFrame(rows, columns=[h for h in header if h]+['Source row','CSV line'])
+    finally:
+        wb.close()
+
 def read_source(path):
+    path = source_path(path)
+    if path.suffix.lower() == '.xlsx':
+        return _read_excel(path)
+    return _read_csv(path)
+
+def _read_csv(path):
     for enc in ('utf-8-sig','cp1252'):
         try:
             with open(path,encoding=enc,newline='') as f:
-                reader=csv.reader(f); header=[x.strip() for x in next(reader)]
+                reader=csv.reader(f); header=[_header(x) for x in next(reader)]
                 if len(set(header))!=len(header) or not set(FIELDS).issubset(header):
                     raise ValueError('Unexpected or duplicate submitted CSV headers. Required: '+', '.join(FIELDS))
                 rows=[]; prev=reader.line_num
@@ -70,7 +122,7 @@ def audit(raw, official_keys):
                 sug=''
                 if f in MONEY and sum(v is not None for v in vals.values())==2:
                     c,s,p=[vals[x] for x in MONEY]; n={'Cost':lambda:s-p,'Gross Sales':lambda:c+p,'Gross Profit':lambda:s-c}[f](); sug=str(n) if f=='Gross Profit' or n>=0 else ''
-                add(r,f,'Missing value','Blank or placeholder in original submitted CSV.',suggestion=sug,priority='Action')
+                add(r,f,'Missing value','Blank or placeholder in original submitted source.',suggestion=sug,priority='Action')
             elif f in MONEY and vals[f] is None: add(r,f,'Invalid amount','Not a readable monetary amount.')
         if not explicit.loc[r.name]: add(r,'PORTAL','Portal mismatch','Solicitation exists in local SAM.gov notices; verify portal.',suggestion='SAM.GOV')
         if not missing(r.DATE) and pd.isna(pd.to_datetime(r.DATE,errors='coerce')): add(r,'DATE','Invalid date','Date cannot be parsed.')

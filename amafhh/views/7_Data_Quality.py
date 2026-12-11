@@ -5,26 +5,34 @@ import streamlit as st
 from core.submitted_quality import read_source, sam_keys, audit, grouped_report, display_names
 from core.submitted_quality_excel import export_excel, agent_excel_zip
 ROOT=Path(__file__).resolve().parents[1]
-source=ROOT.parent/'data/amafhh/input/Submitted_Bids.xlsx'
-notices=ROOT.parent/'data/amafhh/sam_records.csv'
+# Support both the main dashboard and a nested AMAFHH dashboard.
+company_dirs = [ROOT/'data/amafhh', ROOT.parent/'data/amafhh']
+company_dir = next((d for d in company_dirs if (d/'input/Submitted_Bids.xlsx').is_file()),
+                   next((d for d in company_dirs if (d/'input/Submitted_Bids.csv').is_file()),
+                        next((d for d in company_dirs if d.is_dir()), company_dirs[0])))
+workbook=company_dir/'input/Submitted_Bids.xlsx'
+legacy_csv=company_dir/'input/Submitted_Bids.csv'
+source=workbook if workbook.is_file() else legacy_csv
+notices=company_dir/'sam_records.csv'
 st.title('Submitted Bid Quality')
-st.caption('AMAFHH audit v1.1 · YAM v1.5.1 parity')
+st.caption('AMAFHH audit v1.2 · Excel-first source')
 st.caption('Original SAM.gov submitted records • Agent and Team Lead accountability • read-only')
 if not source.exists():
-    st.error(f'Original workbook not found: {source}'); st.stop()
+    st.error(f'Original submitted bids file not found. Checked: {workbook} and {legacy_csv}'); st.stop()
+st.caption(f'Audit source: {source}')
 if not notices.exists(): st.warning('Local SAM notices missing: explicit SAM.gov portal labels only.')
 @st.cache_data(show_spinner=False)
-def load_amafhh_audit_v11(src,stamp,npath,nstamp):
+def load_amafhh_audit_v12(src,stamp,npath,nstamp):
     return audit(read_source(src),sam_keys(npath))
-if st.button('Refresh audit'): load_amafhh_audit_v11.clear()
+if st.button('Refresh audit'): load_amafhh_audit_v12.clear()
 try:
-    bids,flags=load_amafhh_audit_v11(str(source),source.stat().st_mtime_ns,str(notices),notices.stat().st_mtime_ns if notices.exists() else 0)
+    bids,flags=load_amafhh_audit_v12(str(source),source.stat().st_mtime_ns,str(notices),notices.stat().st_mtime_ns if notices.exists() else 0)
 except Exception as e:
     st.error(f'Cannot audit source: {e}'); st.stop()
 if bids.empty:
-    st.info('No submitted SAM.gov records found in the source workbook. Check that the workbook contains data and the portal labels are correct.')
+    st.info('No submitted SAM.gov records found in the source file. Check that the file contains data and the portal labels are correct.')
     st.stop()
-st.caption('Source modified: '+datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')+' | Source row is the actual Excel row in the Submitted Bids worksheet.')
+st.caption('Source modified: '+datetime.fromtimestamp(source.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')+ (' | Source row is the actual Excel worksheet row.' if source.suffix.lower()=='.xlsx' else ' | Source row is the CSV record number, including the header.'))
 # Eligibility uses the full SAM.gov scope, before either UI filter.
 agent_counts=display_names(bids['Agent'], 'Agent').value_counts()
 eligible=agent_counts[agent_counts.ge(20)].index.difference(['Missing agent'])

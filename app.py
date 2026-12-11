@@ -25,7 +25,6 @@ nav = st.navigation([
     st.Page("views/3_Competitors.py", title="Competitors", icon=":material/groups:"),
     st.Page("views/4_Opportunities.py", title="Buckets & advice", icon=":material/lightbulb:"),
     st.Page("views/6_Data_Quality.py", title="Submitted Bid Quality", icon=":material/fact_check:"),
-    st.Page("views/7_Award_Presentation.py", title="Award presentation", icon=":material/slideshow:"),
     st.Page("views/8_Bidder_Scorecards.py", title="Bidder scorecards", icon=":material/badge:"),
 ])
 nav.run()

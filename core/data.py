@@ -49,10 +49,49 @@ def _first(s: pd.Series):
     return s.iloc[0] if len(s) else np.nan
 
 
-@st.cache_data(show_spinner="Loading bids ...")
+def _load_bid_csv(path: Path) -> pd.DataFrame:
+    """Normalize source headers and money values before financial calculations."""
+    # Read as text first so identifiers retain leading zeros even with padded headers.
+    bids = pd.read_csv(path, dtype=str, encoding="utf-8-sig")
+    bids.columns = (
+        bids.columns.astype(str)
+        .str.replace("\u00a0", " ", regex=False)
+        .str.replace("\ufeff", "", regex=False)
+        .str.strip()
+    )
+    duplicates = bids.columns[bids.columns.duplicated()].tolist()
+    if duplicates:
+        raise ValueError(f"Duplicate bid CSV headers after normalization: {duplicates}")
+    required = ["bid_id", "sol_no", "sol_key", "bid_date", "data_flag",
+                "cost", "gross_sales", "gross_profit"]
+    missing = [col for col in required if col not in bids.columns]
+    if missing:
+        raise ValueError(f"Missing required columns in {path}: {missing}. "
+                         f"Available columns: {bids.columns.tolist()}")
+    bids["data_flag"] = bids["data_flag"].fillna("")
+    for col in ("cost", "gross_sales", "gross_profit"):
+        raw = bids[col].astype("string").str.strip()
+        cleaned = (raw.str.replace("\u00a0", "", regex=False)
+                   .str.replace("$", "", regex=False)
+                   .str.replace(",", "", regex=False)
+                   .str.replace(r"^\((.*)\)$", r"-\1", regex=True)
+                   .str.strip())
+        numeric = pd.to_numeric(cleaned, errors="coerce").astype(float)
+        invalid = (raw.notna() & raw.ne("") & numeric.isna()).fillna(False)
+        invalid |= numeric.isin([np.inf, -np.inf])
+        numeric = numeric.replace([np.inf, -np.inf], np.nan)
+        if invalid.any():
+            flags = bids.loc[invalid, "data_flag"]
+            message = f"Invalid numeric value in {col}"
+            bids.loc[invalid, "data_flag"] = flags.where(flags.eq(""), flags + "; ") + message
+        bids[col] = numeric
+    return bids
+
+
+@st.cache_data(show_spinner=False)
 def load(mtime_key: float = 0, day_key: str = "") -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Returns (bids, notices, award_links). bids has one row per bid with SAM details and status."""
-    bids = pd.read_csv(DATA / "sam_bids.csv", dtype={"sol_key": str, "bid_id": str, "sol_no": str})
+    bids = _load_bid_csv(DATA / "sam_bids.csv")
     notes = pd.read_csv(DATA / "sam_records.csv", dtype=str)
 
     bids["bid_date"] = pd.to_datetime(bids["bid_date"], errors="coerce")

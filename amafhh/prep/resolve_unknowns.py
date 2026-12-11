@@ -171,6 +171,20 @@ class LocalDB:
         return f"{same}/{len(rows)} of your bid rows use the same solicitation key format"
 
 
+def db_version(db: "LocalDB", p: Path) -> str:
+    """Version of the award / notice files inside the database (our own bid rows are ignored, they change every
+    run). It changes only when new SAM / USAspending files were loaded."""
+    try:
+        m = json.loads(db.con.execute("SELECT value FROM meta WHERE key='manifest'").fetchone()[0])
+        src = sorted((k, v) for k, v in m.items()
+                     if not (Path(k.replace("\\", "/")).parent.name == "data"
+                             and Path(k.replace("\\", "/")).name in ("sam_bids.csv", "bid_results.csv")))
+        return hashlib.sha1(json.dumps(src).encode()).hexdigest()[:16]
+    except Exception:  # noqa: BLE001 - older database without a manifest
+        st = p.stat()
+        return f"{st.st_size}-{int(st.st_mtime)}"
+
+
 def summarize_award_rows(rows) -> dict[str, dict]:
     """Transaction rows -> one summary per award # (earliest action = original award)."""
     out: dict[str, dict] = {}
@@ -588,6 +602,7 @@ def main() -> None:
     ap.add_argument("--batch", type=int, default=10, help="solicitation #s per SAM.gov Contract Awards call")
     ap.add_argument("--recheck-days", type=int, default=7, help="skip bids searched online in the last N days")
     ap.add_argument("--no-internet", action="store_true", help="use the local database only")
+    ap.add_argument("--full", action="store_true", help="search every open bid in the local database again")
     ap.add_argument("--limit", type=int, default=0, help="only the first N unresolved bids (for a test)")
     ap.add_argument("--test-key", action="store_true", help="only check your SAM.gov key and show SAM.gov's answer")
     args = ap.parse_args()
@@ -632,21 +647,33 @@ def main() -> None:
             sys.exit(f"Database not found: {p}")
         db = LocalDB(p)
         log(f"Local DB: {db.self_test()}; word search {'on' if db.fts else 'off'}")
+        # Only bids not yet searched against THIS version of the database. When the database gets new files
+        # (it changes size / time), every open bid is searched again, because the new files may hold its award.
+        fp = db_version(db, p)
+        local_todo = bids if args.full else [x for x in bids if state.get(x["bid_id"], {}).get("_db") != fp]
+        skipped = {x["bid_id"] for x in bids} - {x["bid_id"] for x in local_todo}
+        if skipped:
+            prev_local = old[old["bid_id"].isin(skipped) & old["source"].fillna("").str.startswith("Local DB")]
+            keep_old = pd.concat([keep_old, prev_local], ignore_index=True)    # earlier local finds stay
+        log(f"  {len(local_todo)} bid(s) to search (new, or the database changed); {len(skipped)} skipped "
+            f"(already searched against this same database; use --full to search all)")
         t1 = time.time()
-        for n, x in enumerate(bids, 1):
+        for n, x in enumerate(local_todo, 1):
             f, c = local_search(db, x)
             ev += f
             cands += c
             sources[x["bid_id"]].add("local database")
+            state.setdefault(x["bid_id"], {})["_db"] = fp
             if n % 100 == 0:
-                log(f"  {n}/{len(bids)} searched ({time.time() - t1:.0f}s)")
-        log(f"  local DB: awards found for {len({e['bid_id'] for e in ev})} bids, "
+                log(f"  {n}/{len(local_todo)} searched ({time.time() - t1:.0f}s)")
+        log(f"  local DB (this run): awards found for {len({e['bid_id'] for e in ev})} bids, "
             f"candidates to check for {len({c['bid_id'] for c in cands})}")
     else:
         log("Local DB: skipped (add --db \"path\\to\\search.db\")")
 
     def still_open(xs):
-        hit = {e["bid_id"] for e in ev if e["level"] in ("Exact", "Strong")} | set(keep_old["bid_id"])
+        hit = {e["bid_id"] for e in ev if e["level"] in ("Exact", "Strong")} | set(
+            keep_old.loc[keep_old["level"].isin(["Exact", "Strong"]), "bid_id"])
         return [x for x in xs if x["bid_id"] not in hit]
 
     def due(x, name):
@@ -660,11 +687,15 @@ def main() -> None:
 
     for x in bids:          # remember what was searched earlier
         for name, d in state.get(x["bid_id"], {}).items():
-            sources[x["bid_id"]].add(f"{name} ({d})")
+            if not name.startswith("_"):
+                sources[x["bid_id"]].add(f"{name} ({d})")
 
     if not args.no_internet:
         # 2. USAspending API
-        rest = [x for x in still_open(bids) if piid_candidates(x["sol_key"]) and due(x, "USAspending API")]
+        cand_usa = [x for x in still_open(bids) if piid_candidates(x["sol_key"])]
+        rest = [x for x in cand_usa if due(x, "USAspending API")]
+        log(f"USAspending API: {len(cand_usa)} open bid(s) have a solicitation # an award # can be made from; "
+            f"{len(cand_usa) - len(rest)} skipped (searched in the last {args.recheck_days} days)")
         if rest:
             log(f"USAspending API: checking award #s for {len(rest)} bids")
             f, chk = usaspending_search(rest, log)
@@ -673,7 +704,9 @@ def main() -> None:
             log(f"  found {len({e['bid_id'] for e in f})}")
         k = sam_key()
         budget = [args.sam_calls]
-        if not k:
+        if budget[0] <= 0:
+            log("SAM.gov: not used here (find_awards Step 4 asks you before any SAM.gov call)")
+        elif not k:
             log("SAM.gov: no key (set SAM_API_KEY or data\\api_keys.txt); skipped")
         else:
             today = pd.Timestamp(date.today())
@@ -696,8 +729,8 @@ def main() -> None:
                 ev += f
                 mark(chk, "SAM.gov notices")
                 log(f"  searched {len(chk)}, found {len({e['bid_id'] for e in f})}")
-        CACHE.mkdir(parents=True, exist_ok=True)
-        STATE.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    CACHE.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps(state, indent=1), encoding="utf-8")
 
     # ---- save evidence -------------------------------------------------------------------------
     new = pd.DataFrame(ev + cands, columns=EVIDENCE_COLS)

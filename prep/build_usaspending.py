@@ -33,9 +33,11 @@ Run:  python prep\\build_usaspending.py        (update_data.bat runs it for you 
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -125,6 +127,31 @@ def load_bids() -> pd.DataFrame:
     return b
 
 
+def _pattern_text(k: str) -> str:
+    """piid_pattern() as one comparable text ('' when there is none)."""
+    p = piid_pattern(k)
+    return "" if p is None else f"{p[0]}|{p[1]}|{p[2]}"
+
+
+def _scan_keys(ch: pd.DataFrame) -> pd.DataFrame:
+    """Per-row keys scan() filters on. Saved in the USAspending cache so they are computed once per file."""
+    x = pd.DataFrame(index=ch.index)
+    x["sk"] = ch["sol_id"].map(key) if "sol_id" in ch else ""
+    if "office_code" in ch:
+        x["office"] = ch["office_code"].fillna("").str.upper()
+    if "action_date" in ch:
+        x["adate"] = pd.to_datetime(ch["action_date"], errors="coerce")
+    x["pk"] = ch["piid"].map(key)
+    x["pat"] = x["pk"].map(_pattern_text)
+    return x
+
+
+def _keys_tag() -> str:
+    """Changes whenever the code behind the cached keys changes, so old cached keys are never reused."""
+    import inspect
+    return "".join(inspect.getsource(f) for f in (key, piid_pattern, _pattern_text, _scan_keys)) + pd.__version__
+
+
 def scan(bids: pd.DataFrame) -> pd.DataFrame:
     files = sorted(SRC.rglob("*.csv"))
     if not files:
@@ -136,7 +163,18 @@ def scan(bids: pd.DataFrame) -> pd.DataFrame:
     if (DATA / "our_awards.csv").exists():
         piids = {key(x) for x in pd.read_csv(DATA / "our_awards.csv", dtype=str)["award_id"]} - {""}
     start = bids["bid_date"].min() - pd.Timedelta(days=7) if bids["bid_date"].notna().any() else None
-    pats = {p for p in (piid_pattern(k) for k in sol_keys) if p}
+    pats = {_pattern_text(k) for k in sol_keys} - {""}
+
+    try:
+        import usa_cache
+        use_cache = usa_cache.AVAILABLE
+        if not use_cache:
+            print("  (pyarrow not installed: reading the CSVs directly, no cache)")
+    except ImportError:
+        use_cache = False
+    if use_cache:
+        usa_cache.prune(SRC, files)
+        tag = _keys_tag()
 
     keep, cov = [], []
     for f in files:
@@ -145,25 +183,44 @@ def scan(bids: pd.DataFrame) -> pd.DataFrame:
             print(f"  skipped {f.name}: not a contract award file (no award_id_piid / recipient_name column)")
             continue
         t0, rows, kept, dmin, dmax = time.time(), 0, 0, pd.NaT, pd.NaT
-        print(f"  reading {f.parent.name}\\{f.name} ...", flush=True)
         inv = {v: k for k, v in cols.items()}
-        for ch in pd.read_csv(f, usecols=list(cols.values()), dtype=str, chunksize=CHUNK,
-                              encoding_errors="replace", low_memory=False):
-            ch = ch.rename(columns=inv)
-            rows += len(ch)
-            if "action_date" in ch:
-                dts = pd.to_datetime(ch["action_date"], errors="coerce")
-                dmin = min(x for x in (dmin, dts.min()) if pd.notna(x)) if dts.notna().any() else dmin
-                dmax = max(x for x in (dmax, dts.max()) if pd.notna(x)) if dts.notna().any() else dmax
-            sk = ch["sol_id"].map(key) if "sol_id" in ch else pd.Series("", index=ch.index)
+        cache = None
+        if use_cache:
+            try:
+                cache = usa_cache.CachedCsv(f, list(cols.values()), CHUNK, SRC,
+                                            derive=lambda raw: _scan_keys(raw.rename(columns=inv)), tag=tag)
+                print(f"  reading {f.parent.name}\\{f.name} ...", flush=True)
+                cache.open()
+                if cache.built:
+                    print(f"    saved a fast copy for next time ({time.time() - t0:.0f}s)", flush=True)
+            except Exception as exc:
+                print(f"    (fast copy not used: {exc}) reading the CSV directly ...", flush=True)
+                cache = None
+        else:
+            print(f"  reading {f.parent.name}\\{f.name} ...", flush=True)
+        if cache is not None:
+            groups = ((cache.extra(i), i) for i in range(cache.n_groups))
+        else:
+            groups = ((None, ch.rename(columns=inv)) for ch in pd.read_csv(
+                f, usecols=list(cols.values()), dtype=str, chunksize=CHUNK, encoding_errors="replace",
+                low_memory=False))
+        for x, ch in groups:
+            if x is None:
+                x = _scan_keys(ch)
+            rows += len(x)
+            if "adate" in x:
+                dts = x["adate"]
+                dmin = min(v for v in (dmin, dts.min()) if pd.notna(v)) if dts.notna().any() else dmin
+                dmax = max(v for v in (dmax, dts.max()) if pd.notna(v)) if dts.notna().any() else dmax
+            sk = x["sk"]
             m = sk.isin(sol_keys)
-            if "office_code" in ch:
-                m |= ch["office_code"].fillna("").str.upper().isin(offices) & (
-                    pd.to_datetime(ch["action_date"], errors="coerce") >= start if start is not None else True)
-            pk = ch["piid"].map(key)
-            m |= pk.isin(piids)
-            m |= pk.map(piid_pattern).isin(pats)
+            if "office" in x:
+                m |= x["office"].isin(offices) & (x["adate"] >= start if start is not None else True)
+            m |= x["pk"].isin(piids)
+            m |= x["pat"].isin(pats)
             if m.any():
+                if cache is not None:
+                    ch = cache.data(ch).rename(columns=inv)
                 part = ch[m].copy()
                 part["sol_key"] = sk[m]
                 part["source_file"] = f"{f.parent.name}/{f.name}"
@@ -301,62 +358,182 @@ def near_id(a, b):
     return any(b[:i]+b[i+1:]==a for i in range(len(b)))
 
 
+@lru_cache(maxsize=200_000)
+def _cached_fp(text):
+    return fingerprint(text)
+
+
+@lru_cache(maxsize=8192)
+def _cached_key(value):
+    return key(value)
+
+
+def _bid_proposals(r, pool, patterns):
+    """Every candidate award for one bid, scored by the matching rules. Returns
+    (rank, bid_id, sol_key, award_key, method, award_sol_key). The 'already linked to another bid' and
+    'award belongs to another known solicitation' checks are applied afterwards by match(), so this result
+    depends only on this bid and the awards in its pool, and can be saved and reused."""
+    out = []
+    day = pd.Timedelta(days=1)
+    sk=r.sol_key; fp=fingerprint(r.item_text); office=r.office_code
+    pat=piid_pattern(sk)
+    rp=_cached_key(r.psc); rn=_cached_key(r.naics)
+    posted=pd.to_datetime(getattr(r,'first_posted',None),errors='coerce')
+    bd=pd.to_datetime(r.bid_date,errors='coerce')
+    posted_min=posted-day; bid_min=bd-day
+    for k,q in pool.items():
+        pattern=pat is not None and pat==patterns[k]
+        same_office=bool(office and office==q.office_code)
+        typo=bool(q.sol_key and near_id(sk,q.sol_key))
+        # Explicit solicitation IDs can only pass the original typo branch.
+        if q.sol_key and not (typo and same_office): continue
+        if not q.sol_key and not (same_office or pattern): continue
+        ad=q.award_date
+        early=pd.notna(posted) and pd.notna(ad) and ad < posted_min
+        timely=pd.notna(bd) and pd.notna(ad) and ad >= bid_min
+        if q.sol_key and early: continue
+        if not q.sol_key and not pattern and early and not timely: continue
+        other=_cached_fp(q.desc_full if pd.notna(q.desc_full) else '')
+        strength,why=item_match(fp,other)
+        nsn_conflict=bool(fp[0] and other[0] and not fp[0]&other[0])
+        qp=_cached_key(q.psc); qn=_cached_key(q.naics)
+        psc_match=bool(rp and rp==qp); psc_conflict=bool(rp and qp and not psc_match)
+        naics_match=bool(rn and rn==qn)
+        # Strong identifier/product corroboration can survive a bad internal date or code.
+        if nsn_conflict or (early and psc_conflict and strength<2): continue
+        if typo and same_office and strength>=2 and not early:
+            rank=90+strength; method='Corroborated solicitation typo + '+why
+        elif q.sol_key: continue
+        elif same_office and strength>=2 and not early:
+            rank=70+strength+int(pattern)*5+int(psc_match); method='Corroborated office + '+why
+        elif pattern:
+            rank=50+strength*3+int(psc_match)+int(timely); method='Award # from solicitation #'
+        elif same_office and timely and strength>=1:
+            rank=30+int(psc_match)+int(naics_match); method='Office + '+why+' (please check)'
+        elif same_office and timely and (psc_match or naics_match) and fp[2]&other[2] and pd.notna(r.gross_sales) and r.gross_sales>0 and pd.notna(q.award_amount) and r.gross_sales/3<=q.award_amount<=r.gross_sales*3:
+            rank=20; method='Office + NAICS/PSC + item word (please check)'
+        else: continue
+        out.append((rank,r.bid_id,sk,k,method,q.sol_key))
+    return out
+
+
+MATCH_CACHE = DATA / "match_cache.pkl"
+_BID_FIELDS = ("bid_id", "sol_key", "item_text", "office_code", "psc", "naics", "first_posted", "bid_date", "gross_sales")
+_AWARD_FIELDS = ("award_key", "sol_key", "piid_key", "office_code", "award_date", "desc_full", "psc", "naics",
+                 "award_amount")
+
+
+def _digest(*parts) -> str:
+    return hashlib.blake2b(repr(parts).encode("utf-8", "surrogatepass"), digest_size=16).hexdigest()
+
+
+def _match_code_tag() -> str:
+    """Changes whenever any rule used for alternative matching changes, so saved results are never stale."""
+    import inspect
+    src = "".join(inspect.getsource(f) for f in (_bid_proposals, fingerprint, item_match, near_id, piid_pattern,
+                                                  key, _as_set))
+    return _digest(src, sorted(_STOP), _NSN.pattern, _PART.pattern, pd.__version__, np.__version__)
+
+
+def _load_match_cache(tag):
+    try:
+        import pickle
+        with open(MATCH_CACHE, "rb") as fh:
+            saved = pickle.load(fh)
+        if saved.get("tag") == tag:
+            return saved["bids"]
+    except Exception:
+        pass
+    return {}
+
+
+def _save_match_cache(tag, entries) -> None:
+    import os
+    import pickle
+    tmp = MATCH_CACHE.with_name(MATCH_CACHE.name + f".{os.getpid()}.tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            pickle.dump({"tag": tag, "bids": entries}, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, MATCH_CACHE)
+    except Exception as exc:
+        print(f"  (could not save matching results for next time: {exc})")
+        tmp.unlink(missing_ok=True)
+
+
 def match(bids: pd.DataFrame, a: pd.DataFrame) -> pd.DataFrame:
     """Exact identifiers first; corroborated alternatives before weak PIID guesses.
     A lone date or price discrepancy is not grounds to discard a match.
     Never assign an award explicitly belonging to another known solicitation.
+    A bid whose details and candidate awards are unchanged since the last run reuses its saved scores
+    (match_cache.pkl in the data folder); the final decisions are always made fresh over all bids.
     """
     cols=['bid_id','award_key','match_method']
     if a.empty: return pd.DataFrame(columns=cols)
     a=a.copy(); a['sol_key']=a.sol_key.fillna(''); a['piid_key']=a.piid.map(key)
-    fps={k:fingerprint(t) for k,t in zip(a.award_key,a.desc_full.fillna(''))}
-    by_sol={k:g for k,g in a[a.sol_key.ne('')].groupby('sol_key')}
-    by_office={k:g for k,g in a.groupby('office_code')}
-    by_pat={}
-    wanted_patterns={piid_pattern(k) for k in bids.sol_key if k}
-    for _,q in a.iterrows():
-        pat=piid_pattern(q.piid_key)
-        if pat and pat in wanted_patterns: by_pat.setdefault(pat,[]).append(q)
+    # Build lightweight indexes once; only fingerprint awards actually considered.
+    from collections import defaultdict
+    records = list(a.itertuples(index=False))
+    by_sol = defaultdict(list)
+    by_office = defaultdict(list)
+    by_pat = defaultdict(list)
+    wanted_patterns = {piid_pattern(k) for k in bids.sol_key if k} - {None}
+    patterns = {}
+    for q in records:
+        if q.sol_key:
+            by_sol[q.sol_key].append(q)
+        by_office[q.office_code].append(q)
+        pat = piid_pattern(q.piid_key)
+        patterns[q.award_key] = pat
+        if pat in wanted_patterns:
+            by_pat[pat].append(q)
     known=set(bids.sol_key)-{''}; used=set(); out=[]; remaining=[]
-    for _,r in bids.iterrows():
+    for r in bids.itertuples(index=False):
         sk=r.sol_key
         if not sk: continue
         if sk in by_sol:
-            for k in by_sol[sk].award_key: out.append((r.bid_id,k,'Solicitation #')); used.add(k)
+            for q in by_sol[sk]:
+                out.append((r.bid_id,q.award_key,'Solicitation #')); used.add(q.award_key)
         else: remaining.append(r)
-    # Rank alternatives across bids before assigning; ties across distinct solicitations are withheld.
-    proposals=[]
-    for r in remaining:
-        sk=r.sol_key; fp=fingerprint(r.item_text); office=r.office_code
-        pool={q.award_key:q for q in by_pat.get(piid_pattern(sk),[])}
-        for _,q in by_office.get(office,pd.DataFrame()).iterrows(): pool[q.award_key]=q
-        for k,q in pool.items():
-            if k in used or (q.sol_key and q.sol_key in known and q.sol_key!=sk): continue
-            strength,why=item_match(fp,fps[k]); other=fps[k]
-            nsn_conflict=bool(fp[0] and other[0] and not fp[0]&other[0])
-            psc_match=bool(key(r.psc) and key(r.psc)==key(q.psc)); psc_conflict=bool(key(r.psc) and key(q.psc) and not psc_match)
-            naics_match=bool(key(r.naics) and key(r.naics)==key(q.naics))
-            posted=pd.to_datetime(r.get('first_posted'),errors='coerce'); ad=pd.to_datetime(q.award_date,errors='coerce'); bd=pd.to_datetime(r.bid_date,errors='coerce')
-            early=pd.notna(posted) and pd.notna(ad) and ad < posted-pd.Timedelta(days=1)
-            timely=pd.notna(bd) and pd.notna(ad) and ad >= bd-pd.Timedelta(days=1)
-            same_office=bool(office and office==q.office_code)
-            pattern=piid_pattern(sk) is not None and piid_pattern(sk)==piid_pattern(q.piid_key)
-            typo=bool(q.sol_key and near_id(sk,q.sol_key))
-            # Strong identifier/product corroboration can survive a bad internal date or code.
-            if nsn_conflict or (early and psc_conflict and strength<2): continue
-            if typo and same_office and strength>=2 and not early:
-                rank=90+strength; method='Corroborated solicitation typo + '+why
-            elif q.sol_key: continue
-            elif same_office and strength>=2 and not early:
-                rank=70+strength+int(pattern)*5+int(psc_match); method='Corroborated office + '+why
-            elif pattern:
-                rank=50+strength*3+int(psc_match)+int(timely); method='Award # from solicitation #'
-            elif same_office and timely and strength>=1:
-                rank=30+int(psc_match)+int(naics_match); method='Office + '+why+' (please check)'
-            elif same_office and timely and (psc_match or naics_match) and fp[2]&other[2] and pd.notna(r.gross_sales) and r.gross_sales>0 and pd.notna(q.award_amount) and r.gross_sales/3<=q.award_amount<=r.gross_sales*3:
-                rank=20; method='Office + NAICS/PSC + item word (please check)'
-            else: continue
-            proposals.append((rank,r.bid_id,sk,k,method))
+    print(f"  Matching: {len(out):,} exact links; {len(remaining):,} bids need alternatives", flush=True)
+    tag = _match_code_tag()
+    saved = _load_match_cache(tag)
+    award_sig = {}
+    group_sig = {}
+
+    def sig_of(group_key, group):
+        if group_key not in group_sig:
+            parts = []
+            for q in group:
+                s = award_sig.get(q.award_key)
+                if s is None or s[0] is not q:
+                    s = (q, _digest(*(getattr(q, f) for f in _AWARD_FIELDS)))
+                    award_sig[q.award_key] = s
+                parts.append(s[1])
+            group_sig[group_key] = _digest(parts)
+        return group_sig[group_key]
+
+    # Keep the original candidate order and all original scoring rules.
+    proposals=[]; fresh={}; reused=0
+    for i,r in enumerate(remaining,1):
+        sk=r.sol_key; pat=piid_pattern(sk); office=r.office_code
+        pat_group=by_pat.get(pat,()); office_group=by_office.get(office,())
+        ck = _digest(tuple(getattr(r, f, None) for f in _BID_FIELDS),
+                     sig_of(("pat", pat), pat_group), sig_of(("office", office), office_group))
+        props = saved.get(ck)
+        if props is None:
+            pool={q.award_key:q for q in pat_group}
+            pool.update((q.award_key,q) for q in office_group)
+            props = _bid_proposals(r, pool, patterns)
+        else:
+            reused += 1
+        fresh[ck] = props
+        for rank,bid_id,psk,k,method,qsk in props:
+            if k in used or (qsk and qsk in known and qsk!=sk): continue
+            proposals.append((rank,bid_id,psk,k,method))
+        if i % 25 == 0 or i == len(remaining):
+            print(f"    alternative matching {i:,}/{len(remaining):,}; {len(proposals):,} proposals"
+                  f" ({reused:,} bids unchanged, reused)", flush=True)
+    _save_match_cache(tag, fresh)
     # A unique best candidate per solicitation, and no equal-score competing solicitation for an award.
     by_bid={}; by_award={}
     for x in proposals:
@@ -413,7 +590,10 @@ def main() -> None:
     print(f"USAspending: matching {len(bids):,} SAM.gov bids")
     tx = scan(bids)
     awards = to_awards(tx)
+    print(f"  Aggregated {len(awards):,} unique awards ({time.time() - t0:.0f}s so far). Starting matching ...",
+          flush=True)
     links = match(bids, awards)
+    print(f"  Matching finished ({time.time() - t0:.0f}s so far). Writing results ...", flush=True)
     res = results(bids, awards, links)
     tied = links.merge(awards, on="award_key", how="left")
     cols = ["bid_id", "match_method", "piid", "sol_id", "recipient", "is_us", "award_amount", "award_date",
